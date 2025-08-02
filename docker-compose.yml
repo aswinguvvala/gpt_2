@@ -1,0 +1,96 @@
+version: '3.8'
+
+services:
+  # Training service
+  gpt2-training:
+    build:
+      context: .
+      target: training
+    volumes:
+      - ./out:/workspace/out
+      - ./data:/workspace/data
+      - ./config:/workspace/config
+    environment:
+      - CUDA_VISIBLE_DEVICES=0
+      - WANDB_API_KEY=${WANDB_API_KEY}
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    command: python train.py config/train_gpt2_small_cloud.py
+    profiles: ["training"]
+
+  # Inference service
+  gpt2-inference:
+    build:
+      context: .
+      target: inference
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./out:/workspace/out
+      - ./models:/workspace/models
+    environment:
+      - CUDA_VISIBLE_DEVICES=0
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    command: python sample.py --init_from=resume --num_samples=1 --start="Once upon a time"
+    profiles: ["inference"]
+
+  # Web interface
+  gpt2-web:
+    build:
+      context: .
+      target: base
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./out:/workspace/out
+      - ./models:/workspace/models
+    environment:
+      - CUDA_VISIBLE_DEVICES=0
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    command: streamlit run app.py --server.port=8501 --server.address=0.0.0.0
+    profiles: ["web"]
+
+  # Development environment
+  gpt2-dev:
+    build:
+      context: .
+      target: base
+    volumes:
+      - .:/workspace
+      - ./out:/workspace/out
+      - ./data:/workspace/data
+    environment:
+      - CUDA_VISIBLE_DEVICES=0
+      - WANDB_API_KEY=${WANDB_API_KEY}
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    command: bash
+    stdin_open: true
+    tty: true
+    profiles: ["dev"]

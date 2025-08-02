@@ -1,0 +1,91 @@
+# Multi-stage Dockerfile for SageMaker training and inference
+# Optimized for cost-effective training with GPU support
+
+FROM pytorch/pytorch:2.0.1-cuda11.8-cudnn8-devel AS base
+
+# Set environment variables
+ENV PYTHONUNBUFFERED=1
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    wget \
+    curl \
+    git \
+    unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python dependencies
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
+# SageMaker specific dependencies
+RUN pip install --no-cache-dir \
+    sagemaker-training \
+    sagemaker-inference \
+    multi-model-server \
+    torch-model-archiver
+
+# Create working directories
+RUN mkdir -p /opt/ml/code
+RUN mkdir -p /opt/ml/model
+RUN mkdir -p /opt/ml/input/data
+RUN mkdir -p /opt/ml/output/data
+
+# Set working directory
+WORKDIR /opt/ml/code
+
+# Training stage
+FROM base AS training
+
+# Copy training code
+COPY model.py /opt/ml/code/
+COPY train.py /opt/ml/code/
+COPY sagemaker/train_sagemaker.py /opt/ml/code/
+COPY inference_cpu.py /opt/ml/code/
+
+# Set permissions
+RUN chmod +x /opt/ml/code/train_sagemaker.py
+
+# Entry point for training
+ENV SAGEMAKER_PROGRAM train_sagemaker.py
+
+# Inference stage  
+FROM base AS inference
+
+# Copy inference code
+COPY model.py /opt/ml/code/
+COPY inference_cpu.py /opt/ml/code/
+COPY sagemaker/serve.py /opt/ml/code/
+
+# Install additional inference dependencies
+RUN pip install --no-cache-dir \
+    flask \
+    gunicorn \
+    gevent
+
+# Set up model server
+EXPOSE 8080
+
+# Entry point for inference
+CMD ["python", "/opt/ml/code/serve.py"]
+
+# Production stage (default)
+FROM training AS production
+
+# Copy all necessary files
+COPY . /opt/ml/code/
+
+# Install additional production dependencies
+RUN pip install --no-cache-dir \
+    wandb \
+    tensorboard \
+    boto3
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
+    CMD python -c "import torch; print('Health check passed')" || exit 1
+
+# Default command
+CMD ["python", "/opt/ml/code/train_sagemaker.py"]
